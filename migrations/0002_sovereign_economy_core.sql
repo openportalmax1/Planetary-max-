@@ -1,8 +1,6 @@
 -- MAX Sovereign Economy — WP001
 -- Internal accounting primitives only. This migration does not custody funds,
 -- connect a payment provider, create tokens, or authorize financial activity.
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS economic_participants (
   participant_id TEXT PRIMARY KEY,
   participant_type TEXT NOT NULL CHECK (participant_type IN
