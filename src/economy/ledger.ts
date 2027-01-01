@@ -127,6 +127,23 @@ export async function postBalancedTransaction(
     ).bind(`audit_${crypto.randomUUID()}`, input.createdBy, transactionId, requestDigest, input.idempotencyKey),
   ];
 
-  await db.batch(statements);
-  return { transactionId, status: 'posted', replayed: false };
+  try {
+    await db.batch(statements);
+    return { transactionId, status: 'posted', replayed: false };
+  } catch (error) {
+    // Concurrent identical requests can race between the initial lookup and
+    // the atomic batch. Resolve the unique-key winner as an idempotent replay.
+    const winner = await db.prepare(
+      'SELECT transaction_id, request_digest, status FROM economic_transactions WHERE idempotency_key = ?'
+    ).bind(input.idempotencyKey).first<{ transaction_id: string; request_digest: string | null; status: string }>();
+    if (winner) {
+      if (winner.request_digest !== requestDigest) {
+        throw new Error('Idempotency key was concurrently used for a different transaction');
+      }
+      if (winner.status === 'posted') {
+        return { transactionId: winner.transaction_id, status: 'posted', replayed: true };
+      }
+    }
+    throw error;
+  }
 }
