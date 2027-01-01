@@ -77,9 +77,16 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS economic_entry_update_guard
 BEFORE UPDATE ON economic_entries
-WHEN (SELECT status FROM economic_transactions WHERE transaction_id = OLD.transaction_id) <> 'draft'
 BEGIN
-  SELECT RAISE(ABORT, 'posted ledger entries are immutable');
+  SELECT CASE WHEN
+    (SELECT status FROM economic_transactions WHERE transaction_id = OLD.transaction_id) <> 'draft'
+    OR (SELECT status FROM economic_transactions WHERE transaction_id = NEW.transaction_id) <> 'draft'
+    THEN RAISE(ABORT, 'entries may only be changed while both transactions are draft') END;
+  SELECT CASE WHEN (SELECT currency FROM economic_accounts WHERE account_id = NEW.account_id)
+                        <> (SELECT currency FROM economic_transactions WHERE transaction_id = NEW.transaction_id)
+    THEN RAISE(ABORT, 'entry account currency must match transaction currency') END;
+  SELECT CASE WHEN (SELECT status FROM economic_accounts WHERE account_id = NEW.account_id) <> 'open'
+    THEN RAISE(ABORT, 'entry account must be open') END;
 END;
 
 CREATE TRIGGER IF NOT EXISTS economic_entry_delete_guard
@@ -103,6 +110,12 @@ BEGIN
     (SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount_minor ELSE 0 END),0)
        FROM economic_entries WHERE transaction_id = NEW.transaction_id)
     THEN RAISE(ABORT, 'transaction debits and credits must balance') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM economic_entries e
+    JOIN economic_accounts a ON a.account_id = e.account_id
+    WHERE e.transaction_id = NEW.transaction_id
+      AND (a.currency <> NEW.currency OR a.status <> 'open')
+  ) THEN RAISE(ABORT, 'all posting accounts must be open and use the transaction currency') END;
   SELECT CASE WHEN NEW.posted_at IS NULL
     THEN RAISE(ABORT, 'posted_at is required') END;
 END;
